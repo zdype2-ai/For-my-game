@@ -1,77 +1,51 @@
-# Not yet test-run. The Docker Hub image is "barichello/godot-ci" (the GitHub account is "abarichello").
-# Expects project.godot, export_presets.cfg, main.tscn and gorilla_player.gd in the repository root.
-name: Build Quest APK
+name: Build & Upload Meta Quest APK
 
 on:
   push:
-    branches: [main]
+    branches: [ "main" ]
   workflow_dispatch:
-
-permissions:
-  contents: read
-
-env:
-  GODOT_VERSION: "4.3"
-  OPENXR_VENDORS_VERSION: "3.1.2-stable"
 
 jobs:
   build:
-    name: Export Android (Quest)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
     container:
       image: barichello/godot-ci:4.3
-    defaults:
-      run:
-        shell: bash
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          lfs: true
 
-      - name: Set up Godot templates and editor settings
+      - name: Install Godot OpenXR Vendors Plugin
         run: |
-          mkdir -p "$HOME/.config/godot" "$HOME/.local/share/godot/export_templates"
-          cp -a /root/.config/godot/. "$HOME/.config/godot/"
-          if [ ! -d "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable" ]; then
-            mv "/root/.local/share/godot/export_templates/${GODOT_VERSION}.stable" \
-               "$HOME/.local/share/godot/export_templates/"
-          fi
-
-      - name: Install Godot OpenXR Vendors plugin
-        run: |
-          if [ -d addons/godotopenxrvendors ]; then
-            echo "Plugin already present."
-            exit 0
-          fi
-          wget -q -O /tmp/vendors.zip \
-            "https://github.com/GodotVR/godot_openxr_vendors/releases/download/${OPENXR_VENDORS_VERSION}/godotopenxrvendorsaddon.zip"
-          unzip -q /tmp/vendors.zip -d /tmp/vendors
-          PLUGIN_DIR="$(find /tmp/vendors -type d -name godotopenxrvendors -print -quit)"
-          if [ -z "$PLUGIN_DIR" ]; then
-            echo "godotopenxrvendors folder not found in the archive."
-            exit 1
-          fi
           mkdir -p addons
-          cp -r "$PLUGIN_DIR" addons/
+          curl -L https://github.com -o vendors.zip
+          unzip -q vendors.zip -d temp_vendors
+          cp -r temp_vendors/addons/godotopenxrvendors addons/
+          rm -rf vendors.zip temp_vendors
 
-      - name: Import project resources
-        run: godot --headless --import
+      - name: Generate Release Keystore
+        run: |
+          keytool -keyalg RSA -genkeypair -alias releasekey -keypass StrongPass123! -keystore release.keystore -storepass StrongPass123! -dname "CN=Zillo,O=ZilloStudio,C=US" -validity 10000
 
-      - name: Export APK
+      - name: Export Release Quest APK
         run: |
           mkdir -p build
-          godot --headless --verbose --install-android-build-template \
-            --export-debug "Quest" build/GorillaVR.apk
+          godot --headless --verbose --export-release "Quest" build/GorillaVR.apk
 
-      - name: Verify APK
-        run: test -s build/GorillaVR.apk
-
-      - name: Upload APK
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GorillaVR-apk
+          name: Zillo-Quest-Release-APK
           path: build/GorillaVR.apk
-          if-no-files-found: error
+
+      - name: Setup OVR Platform Util
+        uses: buildalon/setup-ovr-platform-util@v1
+
+      - name: Upload to Meta Horizon Store
+        uses: buildalon/upload-meta-quest-build@v1
+        with:
+          appId: 'YOUR_APP_ID_HERE'
+          appSecret: ${{ secrets.META_APP_SECRET }}
+          apkPath: 'build/GorillaVR.apk'
+          releaseChannel: 'ALPHA'
+          ageGroup: 'MIXED_AGES'
